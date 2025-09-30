@@ -1,0 +1,64 @@
+name: UBUNTU
+
+on:
+  workflow_dispatch:
+
+jobs:
+  secure-rdp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3600
+
+    steps:
+      - name: Set up XFCE Desktop and xrdp
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xfce4 xfce4-goodies xrdp dbus-x11 x11-xserver-utils
+          
+          # Allow xrdp to use the default X session
+          echo xfce4-session > ~/.xsession
+          sudo systemctl enable xrdp
+          sudo systemctl restart xrdp
+
+      - name: Create RDP User with Secure Password
+        id: create_user
+        run: |
+          # Generate a secure password
+          PASSWORD=$(tr -dc 'A-Za-z0-9!@#$%&*_' < /dev/urandom | head -c 16)
+          
+          # Create user and set password
+          sudo useradd -m -s /bin/bash rdpuser
+          echo "rdpuser:$PASSWORD" | sudo chpasswd
+          sudo usermod -aG sudo rdpuser
+          
+          # Output the password as a GitHub Action output
+          echo "password=$PASSWORD" >> "$GITHUB_OUTPUT"
+
+      - name: Install Tailscale
+        run: |
+          curl -fsSL https://tailscale.com/install.sh | sh
+          sudo tailscale up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} --hostname=gh-runner-${{ github.run_id }}
+
+      - name: Get Tailscale IP
+        id: tailscale_ip
+        run: |
+          IP=$(tailscale ip -4 | head -n 1)
+          echo "ip=$IP" >> "$GITHUB_OUTPUT"
+
+      - name: Output RDP Credentials
+        run: |
+          echo ""
+          echo "=========================="
+          echo " RDP ACCESS DETAILS"
+          echo "--------------------------"
+          echo "IP Address: ${{ steps.tailscale_ip.outputs.ip }}"
+          echo "Username : rdpuser"
+          echo "Password : ${{ steps.create_user.outputs.password }}"
+          echo "=========================="
+          echo ""
+
+      - name: Keep session alive
+        run: |
+          while true; do
+            echo "[$(date)] RDP running... use Ctrl+C to stop."
+            sleep 300
+          done
